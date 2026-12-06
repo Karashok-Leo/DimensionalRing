@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    "dimensional_ring:space_ring",
+    "dimensional_ring:magnet_ring",
+    "dimensional_ring:saturation_ring",
+    "dimensional_ring:transfer_ring"
+  ]
+}

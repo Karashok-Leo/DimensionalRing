@@ -1,0 +1,21 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "has_iron_ingot": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          { "items": ["minecraft:iron_ingot"] }
+        ]
+      }
+    }
+  },
+  "rewards": {
+    "recipes": [
+      "dimensional_ring:space_ring",
+      "dimensional_ring:magnet_ring",
+      "dimensional_ring:saturation_ring",
+      "dimensional_ring:transfer_ring"
+    ]
+  }
+}

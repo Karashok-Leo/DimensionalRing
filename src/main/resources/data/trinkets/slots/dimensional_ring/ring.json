@@ -1,0 +1,7 @@
+{
+  "amount": 4,
+  "icon": "trinkets:gui/slots/ring",
+  "validator_predicates": [
+    "trinkets:tag"
+  ]
+}

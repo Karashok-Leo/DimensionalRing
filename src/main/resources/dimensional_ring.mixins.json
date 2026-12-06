@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "karashokleo.dimensional_ring.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": [
+    "MagnetContactPickup"
+  ],
+  "client": [
+    "HandledBounds",
+    "SlotPosition"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "dimensional_ring",
+  "version": "${version}",
+  "name": "Dimensional Ring",
+  "description": "Dimensional rings give you access to your personal storage space and utility tools.",
+  "authors": [
+    "Karashok-Leo"
+  ],
+  "contact": {
+    "sources": "https://github.com/Karashok-Leo/DimensionalRing"
+  },
+  "license": "LGPLv2.1",
+  "icon": "assets/dimensional_ring/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "karashokleo.dimensional_ring.DimensionalRing"
+    ],
+    "client": [
+      "karashokleo.dimensional_ring.client.DRStorageClient"
+    ],
+    "emi": [
+      "karashokleo.dimensional_ring.compat.DRStorageEmi"
+    ],
+    "jei_mod_plugin": [
+      "karashokleo.dimensional_ring.compat.DRStorageJei"
+    ],
+    "rei_client": [
+      "karashokleo.dimensional_ring.compat.DRStorageRei"
+    ]
+  },
+  "mixins": [
+    "dimensional_ring.mixins.json"
+  ],
+  "depends": {
+    "minecraft": "1.20.1",
+    "java": ">=17",
+    "fabricloader": ">=0.15.0",
+    "fabric-api": ">=0.92.2+1.20.1",
+    "trinkets": ">=3.7.2"
+  }
+}
