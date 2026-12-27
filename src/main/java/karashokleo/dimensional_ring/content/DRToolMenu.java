@@ -1,5 +1,6 @@
 package karashokleo.dimensional_ring.content;
 
+import com.mojang.datafixers.util.Pair;
 import karashokleo.dimensional_ring.content.DRStorageAccount.Destination;
 import karashokleo.dimensional_ring.content.item.ToolRingItem;
 import karashokleo.dimensional_ring.init.DRItems;
@@ -19,6 +20,7 @@ import net.minecraft.screen.slot.Slot;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.Hand;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.collection.DefaultedList;
 
 import java.util.List;
@@ -75,6 +77,12 @@ public final class DRToolMenu extends ScreenHandler
             var equipment = inventory.player.playerScreenHandler.getSlot(id);
             addSlot(new Slot(inventory, i, 0, 0)
             {
+                @Override
+                public Pair<Identifier, Identifier> getBackgroundSprite()
+                {
+                    return equipment.getBackgroundSprite();
+                }
+
                 @Override
                 public boolean canInsert(ItemStack stack)
                 {

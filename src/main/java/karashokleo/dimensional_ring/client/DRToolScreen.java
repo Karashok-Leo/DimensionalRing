@@ -37,14 +37,14 @@ public final class DRToolScreen extends HandledScreen<DRToolMenu>
         dividerY = SECTION_GRID_Y + filterHeight + GAP;
         for (int i = 0; i < menu.kind.slots; i++)
         {
-            int left = LEFT + i % INVENTORY_COLUMNS * CELL;
+            int left = LEFT + (template ? inventoryX(i) : i % INVENTORY_COLUMNS * CELL);
             int top = template ? inventoryY(i) : i / INVENTORY_COLUMNS * CELL;
             cells.add(new Cell(i, left, SECTION_GRID_Y + top));
         }
         for (int i = 0; i < DRToolMenu.INVENTORY_SIZE; i++)
         {
             var pos = (SlotPosition) menu.getSlot(i);
-            pos.ringMoveX(LEFT + i % INVENTORY_COLUMNS * CELL + 1);
+            pos.ringMoveX(LEFT + inventoryX(i) + 1);
             pos.ringMoveY(dividerY + SECTION_GRID_Y + inventoryY(i) + 1);
         }
         backgroundWidth = LEFT + gridSize(INVENTORY_COLUMNS) + RIGHT;
@@ -79,6 +79,15 @@ public final class DRToolScreen extends HandledScreen<DRToolMenu>
             addDrawableChild(DRStorageRailButton.icon(x, y, row++, () -> CAPTURE, () -> send(DRToolMenu.Edit.CAPTURE))).describe(text("device_capture"));
         }
         addDrawableChild(DRStorageRailButton.icon(x, y, row, () -> CLEAR, () -> send(DRToolMenu.Edit.CLEAR))).describe(text("device_clear"));
+    }
+
+    private static int inventoryX(int index)
+    {
+        if (index >= PlayerInventory.MAIN_SIZE && index < PlayerInventory.OFF_HAND_SLOT)
+        {
+            return (PlayerInventory.OFF_HAND_SLOT - 1 - index) * CELL;
+        }
+        return index % INVENTORY_COLUMNS * CELL;
     }
 
     private static int inventoryY(int index)
@@ -188,13 +197,20 @@ public final class DRToolScreen extends HandledScreen<DRToolMenu>
         for (var c : cells)
         {
             var stack = handler.state().items().get(c.index);
-            if (stack.isEmpty())
-            {
-                continue;
-            }
             int left = x + c.x + 1, top = y + c.y + 1;
-            d.drawItem(stack, left, top);
-            d.drawItemInSlot(textRenderer, stack, left, top);
+            if (!stack.isEmpty())
+            {
+                d.drawItem(stack, left, top);
+                d.drawItemInSlot(textRenderer, stack, left, top);
+            } else if (handler.kind == DRToolMenu.Kind.REFILLER && c.index >= PlayerInventory.MAIN_SIZE)
+            {
+                var background = handler.getSlot(c.index).getBackgroundSprite();
+                if (background != null)
+                {
+                    var sprite = client.getSpriteAtlas(background.getFirst()).apply(background.getSecond());
+                    d.drawSprite(left, top, 0, CELL - 1, CELL - 1, sprite);
+                }
+            }
         }
     }
 
