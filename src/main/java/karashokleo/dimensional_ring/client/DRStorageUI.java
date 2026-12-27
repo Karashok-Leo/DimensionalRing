@@ -1,10 +1,15 @@
 package karashokleo.dimensional_ring.client;
 
 import karashokleo.dimensional_ring.DimensionalRing;
+import karashokleo.dimensional_ring.content.DRStorageMenu;
+import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.screen.slot.Slot;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
+
+import java.util.Locale;
 
 import static karashokleo.dimensional_ring.client.DRStorageLayout.*;
 
@@ -25,6 +30,8 @@ public final class DRStorageUI
     public static final int CAPTURE = 32;
     private static final int ICON_COUNT = 35;
     private static final Identifier ICONS = DimensionalRing.id("textures/gui/icons.png");
+    private static final int COUNT_BASE = 1000;
+    private static final String[] COUNT_SUFFIXES = {"K", "M", "B", "T", "Qa", "Qi"};
 
     private DRStorageUI()
     {
@@ -62,5 +69,55 @@ public final class DRStorageUI
         pixel(draw, x + 1, y + height - 1, width - 2, 1, edge);
         pixel(draw, x, y + 1, 1, height - 2, edge);
         pixel(draw, x + width - 1, y + 1, 1, height - 2, edge);
+    }
+
+    public static void slotGrid(DrawContext d, int x, int y, int cols, int rows, DRStorageTheme theme)
+    {
+        pixel(d, x, y, gridSize(cols), gridSize(rows), theme.grid);
+        for (int row = 0; row < rows; row++)
+        {
+            for (int col = 0; col < cols; col++)
+            {
+                pixel(d, x + col * CELL + 1, y + row * CELL + 1, CELL - 1, CELL - 1, theme.inset);
+            }
+        }
+    }
+
+    public static void stockSlot(DrawContext d, TextRenderer font, Slot slot, DRStorageMenu.Stock row, int background)
+    {
+        pixel(d, slot.x, slot.y, CELL - 1, CELL - 1, background);
+        if (row == null)
+        {
+            return;
+        }
+        d.drawItem(row.item(), slot.x, slot.y);
+        if (row.count() != 1)
+        {
+            var matrices = d.getMatrices();
+            matrices.push();
+            matrices.translate(slot.x + 15, slot.y + 9, 200);
+            matrices.scale(.75f, .75f, 1);
+            String count = compact(row.count());
+            d.drawTextWithShadow(font, count, -font.getWidth(count), 0, 0xffffff);
+            matrices.pop();
+        }
+    }
+
+    private static String compact(long count)
+    {
+        if (count < COUNT_BASE)
+        {
+            return Long.toString(count);
+        }
+        long unit = COUNT_BASE;
+        int i = 0;
+        while (i < COUNT_SUFFIXES.length - 1 && count / unit >= COUNT_BASE)
+        {
+            unit *= COUNT_BASE;
+            i++;
+        }
+        long whole = count / unit;
+        String value = whole < 10 ? String.format(Locale.ROOT, "%.1f", (double) count / unit) : Long.toString(whole);
+        return value + COUNT_SUFFIXES[i];
     }
 }

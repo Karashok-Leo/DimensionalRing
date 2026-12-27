@@ -67,6 +67,12 @@ public record DRStorageLayout(int columns, int rows, int width, int height, int 
         return LEFT + gridSize(columns) + GAP;
     }
 
+    public boolean isOnScrollbar(double x, double y)
+    {
+        int left = scrollbarX();
+        return x >= left && x < left + SCROLL_WIDTH && y >= STOCK_Y && y < STOCK_Y + gridSize(rows);
+    }
+
     public int cellAt(double x, double y)
     {
         double gx = x - LEFT, gy = y - STOCK_Y;

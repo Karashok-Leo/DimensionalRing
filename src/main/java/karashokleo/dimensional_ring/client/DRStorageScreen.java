@@ -3,6 +3,7 @@ package karashokleo.dimensional_ring.client;
 import karashokleo.dimensional_ring.compat.RecipeViewerSupport;
 import karashokleo.dimensional_ring.content.DRStorageMenu;
 import karashokleo.dimensional_ring.mixin.SlotPosition;
+import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.ScreenRect;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
@@ -12,6 +13,7 @@ import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
 import net.minecraft.screen.slot.Slot;
+import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
 
@@ -40,7 +42,6 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
 
     private static final int SEARCH_INSET = 6;
     private static final int MIN_SEARCH_WIDTH = 56;
-    private static final String[] COUNT_SUFFIXES = {"K", "M", "B", "T", "Qa", "Qi"};
     private static final List<Text> SEARCH_HELP = List.of(
         text("search"),
         hint("search_mod"),
@@ -56,8 +57,9 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
 
     private final Map<Integer, DRStorageSearch.Document> docs = new HashMap<>();
     private final List<DRStorageMenu.Stock> incoming = new ArrayList<>();
+    private final List<DRStorageMenu.Stock> visible = new ArrayList<>();
     private List<DRStorageMenu.Stock> stock = List.of();
-    private List<DRStorageMenu.Stock> visible = List.of();
+    private boolean sortPending;
     private String query = "";
     private Text headerTitle;
     private ScreenRect searchArea;
@@ -65,10 +67,10 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
     private boolean stockReady;
     private DRStorageLayout layout;
     private int scroll;
-    private int hoverX;
-    private int hoverY;
+    private int hoverCell = -1;
     private int unknown;
     private int pressedButton = -1;
+    private boolean quickTaking;
     private TextFieldWidget search;
     private DRStorageRailButton sortButton;
     private DRStorageRailButton orderButton;
@@ -197,6 +199,12 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
 
     private void moveSlots()
     {
+        // 直接追加虚拟槽，跳过 addSlot 的同步登记。
+        handler.slots.removeIf(slot -> slot instanceof DRStorageSlot);
+        for (int i = 0; i < layout.columns() * layout.rows(); i++)
+        {
+            handler.slots.add(new DRStorageSlot(layout, i, this::quickTakeStack));
+        }
         moveSlot(DRStorageMenu.RESULT, layout.craftingX() + CELL, layout.resultY());
         moveGrid(DRStorageMenu.CRAFTING, CRAFTING_WIDTH, CRAFTING_WIDTH, layout.craftingX(), layout.craftingY());
         moveGrid(DRStorageMenu.BACKPACK, INVENTORY_COLUMNS, 3, LEFT, layout.inventoryY());
@@ -256,29 +264,59 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
             }
             stockReady = true;
             docs.keySet().retainAll(stock.stream().map(DRStorageMenu.Stock::id).collect(Collectors.toSet()));
-            refresh();
+            if (hasShiftDown() && !visible.isEmpty())
+            {
+                updateInPlace();
+            } else
+            {
+                refresh();
+            }
+        }
+    }
+
+    private void updateInPlace()
+    {
+        // 物品取空后再存入可能更换 ID，按物品变体保留原位置。
+        Map<ItemVariant, DRStorageMenu.Stock> remaining = new LinkedHashMap<>();
+        for (DRStorageMenu.Stock row : stock)
+        {
+            remaining.put(ItemVariant.of(row.item()), row);
+        }
+        visible.replaceAll(
+            old ->
+            {
+                DRStorageMenu.Stock row = remaining.remove(ItemVariant.of(old.item()));
+                return row != null ? row : new DRStorageMenu.Stock(old.id(), old.item(), 0, old.addedAt(), old.updatedAt());
+            }
+        );
+        appendMatching(remaining.values());
+        sortPending = true;
+    }
+
+    private void appendMatching(Collection<DRStorageMenu.Stock> rows)
+    {
+        var filter = new DRStorageSearch(query);
+        for (DRStorageMenu.Stock row : rows)
+        {
+            if (filter.matches(docs.computeIfAbsent(row.id(), id -> new DRStorageSearch.Document(row.item()))))
+            {
+                visible.add(row);
+            }
         }
     }
 
     private void refresh()
     {
-        var filter = new DRStorageSearch(query);
-        var list = new ArrayList<DRStorageMenu.Stock>();
-        for (var row : stock)
-        {
-            if (filter.matches(docs.computeIfAbsent(row.id(), id -> new DRStorageSearch.Document(row.item()))))
-            {
-                list.add(row);
-            }
-        }
+        sortPending = false;
+        visible.clear();
+        appendMatching(stock);
         Comparator<DRStorageMenu.Stock> byName = Comparator.comparing(r -> docs.get(r.id()).name(), collator);
         var sorting = PREFERENCES.sort.order(byName);
         if (PREFERENCES.reverse)
         {
             sorting = sorting.reversed();
         }
-        list.sort(sorting.thenComparingInt(DRStorageMenu.Stock::id));
-        visible = list;
+        visible.sort(sorting.thenComparingInt(DRStorageMenu.Stock::id));
         confineScroll();
     }
 
@@ -348,43 +386,44 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
         return cell < 0 || index >= visible.size() ? null : visible.get(index);
     }
 
+    private ItemStack quickTakeStack(int cell)
+    {
+        // Mouse Tweaks 通过槽内物品判断滚轮操作的目标。
+        DRStorageMenu.Stock entry = quickTaking ? row(cell) : null;
+        return entry == null || entry.count() == 0 ? ItemStack.EMPTY : entry.item();
+    }
+
     @Override
     protected void drawBackground(DrawContext d, float delta, int mx, int my)
     {
-        hoverX = mx;
-        hoverY = my;
+        hoverCell = cell(mx, my);
         var theme = PREFERENCES.theme;
         pixel(d, x + 2, y + 3, backgroundWidth, backgroundHeight, 0x84090e15);
         panel(d, x, y, backgroundWidth, backgroundHeight, theme);
         card(d, searchArea.getLeft(), searchArea.getTop(), searchArea.width(), searchArea.height(), theme.inset, search.isFocused() ? theme.accent : theme.edge);
-        drawStock(d, cell(mx, my));
+        pixel(d, x + LEFT, y + STOCK_Y, gridSize(layout.columns()), gridSize(layout.rows()), theme.grid);
         drawScrollbar(d);
         drawLowerSection(d);
     }
 
-    private void drawStock(DrawContext d, int selected)
+    @Override
+    protected boolean isPointOverSlot(Slot slot, double mx, double my)
     {
-        grid(d, x + LEFT, y + STOCK_Y, layout.columns(), layout.rows());
-        for (int i = 0; i < layout.columns() * layout.rows(); i++)
+        // 仓库格宽 17 像素，原版 18 像素的命中范围会与相邻格重叠。
+        return slot instanceof DRStorageSlot ? cell(mx, my) == slot.getIndex() : super.isPointOverSlot(slot, mx, my);
+    }
+
+    @Override
+    protected void drawSlot(DrawContext d, Slot slot)
+    {
+        if (!(slot instanceof DRStorageSlot))
         {
-            int px = x + layout.cellX(i), py = y + layout.cellY(i);
-            slotInterior(d, px, py, i == selected);
-            var row = row(i);
-            if (row != null)
-            {
-                d.drawItem(row.item(), px + 1, py + 1);
-                if (row.count() != 1)
-                {
-                    var matrices = d.getMatrices();
-                    matrices.push();
-                    matrices.translate(px + 16, py + 10, 200);
-                    matrices.scale(.75f, .75f, 1);
-                    String n = compact(row.count());
-                    d.drawTextWithShadow(textRenderer, n, -textRenderer.getWidth(n), 0, 0xffffff);
-                    matrices.pop();
-                }
-            }
+            super.drawSlot(d, slot);
+            return;
         }
+        int cell = slot.getIndex();
+        DRStorageTheme theme = PREFERENCES.theme;
+        stockSlot(d, textRenderer, slot, row(cell), cell == hoverCell ? theme.hover : theme.inset);
     }
 
     private void drawScrollbar(DrawContext d)
@@ -427,25 +466,7 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
 
     private void drawSlotGrid(DrawContext d, Slot first, int cols, int rows)
     {
-        int gx = x + first.x - 1, gy = y + first.y - 1;
-        grid(d, gx, gy, cols, rows);
-        for (int row = 0; row < rows; row++)
-        {
-            for (int col = 0; col < cols; col++)
-            {
-                slotInterior(d, gx + col * CELL, gy + row * CELL, false);
-            }
-        }
-    }
-
-    private static void grid(DrawContext d, int x, int y, int cols, int rows)
-    {
-        pixel(d, x, y, gridSize(cols), gridSize(rows), PREFERENCES.theme.grid);
-    }
-
-    private static void slotInterior(DrawContext d, int x, int y, boolean selected)
-    {
-        pixel(d, x + 1, y + 1, CELL - 1, CELL - 1, selected ? PREFERENCES.theme.hover : PREFERENCES.theme.inset);
+        slotGrid(d, x + first.x - 1, y + first.y - 1, cols, rows, PREFERENCES.theme);
     }
 
     @Override
@@ -459,8 +480,21 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
     @Override
     public void render(DrawContext d, int mx, int my, float delta)
     {
+        if (sortPending && !hasShiftDown())
+        {
+            refresh();
+        }
         renderBackground(d);
         super.render(d, mx, my, delta);
+        if (focusedSlot instanceof DRStorageSlot)
+        {
+            DRStorageMenu.Stock row = row(hoverCell);
+            if (row != null && handler.getCursorStack().isEmpty())
+            {
+                d.drawTooltip(textRenderer, getTooltipFromItem(row.item()), row.item().getTooltipData(), mx, my);
+            }
+            return;
+        }
         drawMouseoverTooltip(d, mx, my);
         if (mx >= x + LOGO_X && mx < x + LOGO_X + ICON_SIZE && my >= y + LOGO_Y && my < y + LOGO_Y + ICON_SIZE)
         {
@@ -484,31 +518,19 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
         if (isOverSearch(mx, my) && !search.isFocused())
         {
             d.drawTooltip(textRenderer, SEARCH_HELP, Optional.empty(), mx, my);
-            return;
-        }
-        var row = row(cell(mx, my));
-        if (row != null && handler.getCursorStack().isEmpty())
-        {
-            d.drawTooltip(textRenderer, getTooltipFromItem(row.item()), row.item().getTooltipData(), mx, my);
         }
     }
 
     @Override
     public boolean mouseScrolled(double mx, double my, double amount)
     {
-        if (cell(mx, my) >= 0 || isOnScrollbar(mx, my))
+        if (cell(mx, my) >= 0 || layout.isOnScrollbar(mx - x, my - y))
         {
             scroll -= (int) Math.signum(amount);
             confineScroll();
             return true;
         }
         return super.mouseScrolled(mx, my, amount);
-    }
-
-    private boolean isOnScrollbar(double mx, double my)
-    {
-        int sx = x + layout.scrollbarX();
-        return mx >= sx && mx < sx + SCROLL_WIDTH && my >= y + STOCK_Y && my < y + STOCK_Y + gridSize(layout.rows());
     }
 
     @Override
@@ -545,7 +567,8 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
                 } else
                 {
                     boolean shift = hasShiftDown();
-                    var action = shift && button == 0 ? DRStorageMenu.Action.QUICK_TAKE : DRStorageMenu.Action.TAKE;
+                    quickTaking = shift && button == 0;
+                    DRStorageMenu.Action action = quickTaking ? DRStorageMenu.Action.QUICK_TAKE : DRStorageMenu.Action.TAKE;
                     click(cell, action, shift && button == 1 ? 2 : button);
                 }
             } else if (button == 2 || client.options.pickItemKey.matchesMouse(button))
@@ -554,7 +577,7 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
             }
             return true;
         }
-        if (button == 0 && isOnScrollbar(mx, my))
+        if (button == 0 && layout.isOnScrollbar(mx - x, my - y))
         {
             pressedButton = button;
             scroll = (int) Math.round(maxScroll() * (my - y - STOCK_Y) / (layout.rows() * CELL));
@@ -562,6 +585,24 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
             return true;
         }
         return super.mouseClicked(mx, my, button);
+    }
+
+    @Override
+    protected void onMouseClick(Slot slot, int slotId, int button, SlotActionType action)
+    {
+        if (slot instanceof DRStorageSlot)
+        {
+            if (quickTaking && action == SlotActionType.QUICK_MOVE && button == 0)
+            {
+                click(slot.getIndex(), DRStorageMenu.Action.QUICK_TAKE, 0);
+            }
+            return;
+        }
+        // 仓库起拖期间，忽略 Mouse Tweaks 对背包的拖动和滚轮模拟点击。
+        if (!quickTaking)
+        {
+            super.onMouseClick(slot, slotId, button, action);
+        }
     }
 
     @Override
@@ -578,6 +619,7 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
             return super.mouseReleased(mx, my, button);
         }
         pressedButton = -1;
+        quickTaking = false;
         return true;
     }
 
@@ -608,24 +650,23 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
             focusSearch(true);
             return true;
         }
-        int c = cell(hoverX, hoverY);
-        if (c >= 0)
+        if (hoverCell >= 0)
         {
             if (client.options.dropKey.matchesKey(key, scan))
             {
-                click(c, DRStorageMenu.Action.DROP, hasControlDown() ? 1 : 0);
+                click(hoverCell, DRStorageMenu.Action.DROP, hasControlDown() ? 1 : 0);
                 return true;
             }
             if (client.options.swapHandsKey.matchesKey(key, scan))
             {
-                click(c, DRStorageMenu.Action.HOTBAR_TAKE, PlayerInventory.OFF_HAND_SLOT);
+                click(hoverCell, DRStorageMenu.Action.HOTBAR_TAKE, PlayerInventory.OFF_HAND_SLOT);
                 return true;
             }
             for (int i = 0; i < INVENTORY_COLUMNS; i++)
             {
                 if (client.options.hotbarKeys[i].matchesKey(key, scan))
                 {
-                    click(c, DRStorageMenu.Action.HOTBAR_TAKE, i);
+                    click(hoverCell, DRStorageMenu.Action.HOTBAR_TAKE, i);
                     return true;
                 }
             }
@@ -636,25 +677,9 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
     private void click(int cell, DRStorageMenu.Action action, int button)
     {
         var row = row(cell);
-        if (row != null)
+        if (row != null && row.count() > 0)
         {
             DRStorageClient.click(handler.syncId, row.id(), action, button);
         }
-    }
-
-    private static String compact(long n)
-    {
-        if (n < 1000)
-        {
-            return Long.toString(n);
-        }
-        long unit = 1000;
-        int i = 0;
-        while (i < COUNT_SUFFIXES.length - 1 && n / unit >= 1000)
-        {
-            unit *= 1000;
-            i++;
-        }
-        return (n / unit < 10 ? String.format(Locale.ROOT, "%.1f", (double) n / unit) : Long.toString(n / unit)) + COUNT_SUFFIXES[i];
     }
 }

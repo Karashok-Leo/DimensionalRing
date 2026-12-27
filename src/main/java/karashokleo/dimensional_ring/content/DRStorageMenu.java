@@ -249,8 +249,13 @@ public final class DRStorageMenu extends ScreenHandler
     @Override
     public void sendContentUpdates()
     {
+        // 客户端额外的展示槽没有对应的原版同步记录。
+        if (!(owner instanceof ServerPlayerEntity p))
+        {
+            return;
+        }
         super.sendContentUpdates();
-        if (!closed && owner instanceof ServerPlayerEntity p && p.currentScreenHandler == this && account.revision() != sentRevision)
+        if (!closed && p.currentScreenHandler == this && account.revision() != sentRevision)
         {
             sentRevision = account.revision();
             var items = account.items();

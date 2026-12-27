@@ -30,6 +30,7 @@
       "karashokleo.dimensional_ring.compat.DRStorageRei"
     ]
   },
+  "accessWidener": "dimensional_ring.accesswidener",
   "mixins": [
     "dimensional_ring.mixins.json"
   ],
