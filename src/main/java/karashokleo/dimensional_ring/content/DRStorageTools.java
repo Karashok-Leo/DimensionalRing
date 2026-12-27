@@ -1,9 +1,12 @@
 package karashokleo.dimensional_ring.content;
 
 import dev.emi.trinkets.api.TrinketsApi;
-import karashokleo.dimensional_ring.content.DRStorageAccount.Destination;
 import karashokleo.dimensional_ring.init.DRItems;
 import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
+import net.fabricmc.fabric.api.transfer.v1.item.PlayerInventoryStorage;
+import net.fabricmc.fabric.api.transfer.v1.storage.StorageUtil;
+import net.fabricmc.fabric.api.transfer.v1.transaction.Transaction;
+import net.fabricmc.fabric.api.transfer.v1.transaction.TransactionContext;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.LivingEntity;
@@ -11,16 +14,17 @@ import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.server.network.ServerPlayerEntity;
 
+import static karashokleo.dimensional_ring.content.DRStorageAccount.Destination.*;
+
 public final class DRStorageTools
 {
     private DRStorageTools()
     {
     }
 
-    public static void attract(DRStorageData d, DRStorageAccount a, ServerPlayerEntity p)
+    public static void attract(DRStorageAccount account, ServerPlayerEntity p)
     {
-        var magnet = a.magnet();
-        int range = magnet.range();
+        int range = account.magnet().range();
         if (range == 0)
         {
             return;
@@ -33,8 +37,7 @@ public final class DRStorageTools
             {
                 continue;
             }
-            var destination = magnet.destinationFor(ItemVariant.of(stack));
-            if (destination == null || !movePickup(d, a, p, stack, destination))
+            if (!movePickup(account, p, stack, false))
             {
                 continue;
             }
@@ -54,36 +57,42 @@ public final class DRStorageTools
         {
             return false;
         }
-        var d = DRStorageData.get(p.getServer());
-        var a = d.account(p.getUuid());
-        var magnet = a.magnet();
-        if (magnet.range() != 0)
+        var account = DRStorageData.getAccount(p);
+        return account.magnet().range() == 0 && movePickup(account, p, stack, true);
+    }
+
+    private static boolean movePickup(DRStorageAccount account, ServerPlayerEntity player, ItemStack stack, boolean contact)
+    {
+        var key = ItemVariant.of(stack);
+        var destination = account.magnet().destinationFor(key);
+        // 接触拾取时，纯背包路径交给原版处理。
+        if (destination == null || (contact && destination == INVENTORY_ONLY))
         {
             return false;
         }
-        var destination = magnet.destinationFor(ItemVariant.of(stack));
-        return destination != null && destination != Destination.INVENTORY_ONLY && movePickup(d, a, p, stack, destination);
-    }
-
-    private static boolean movePickup(DRStorageData d, DRStorageAccount a, ServerPlayerEntity p, ItemStack stack, Destination destination)
-    {
         int before = stack.getCount();
-        if (destination == Destination.INVENTORY_ONLY || destination == Destination.INVENTORY_FIRST)
+        long remaining = before;
+        try (var tx = Transaction.openOuter())
         {
-            insert(p.getInventory(), stack);
+            if (destination == INVENTORY_ONLY || destination == INVENTORY_FIRST)
+            {
+                remaining -= insertMain(player.getInventory(), key, remaining, tx);
+            }
+            if (destination != INVENTORY_ONLY && remaining > 0)
+            {
+                remaining -= account.insert(key, remaining, tx);
+            }
+            if (destination == STORAGE_FIRST && remaining > 0)
+            {
+                remaining -= insertMain(player.getInventory(), key, remaining, tx);
+            }
+            tx.commit();
         }
-        if (destination != Destination.INVENTORY_ONLY)
-        {
-            stack.decrement((int) d.store(a, stack, stack.getCount()));
-        }
-        if (destination == Destination.STORAGE_FIRST && !stack.isEmpty())
-        {
-            insert(p.getInventory(), stack);
-        }
-        return before != stack.getCount();
+        stack.setCount((int) remaining);
+        return before != remaining;
     }
 
-    public static void feed(DRStorageData d, DRStorageAccount a, ServerPlayerEntity p)
+    public static void feed(DRStorageAccount a, ServerPlayerEntity p)
     {
         if (p.isCreative() || p.isUsingItem())
         {
@@ -106,66 +115,75 @@ public final class DRStorageTools
                 case LOW_HUNGER -> hunger.getFoodLevel() <= 12;
                 case SATURATION -> hunger.getSaturationLevel() < 2 || missing > 0;
             };
-            if (ready && d.take(a, key, 1) == 1)
+            if (!ready)
             {
-                ItemStack remains = key.toStack().finishUsing(p.getWorld(), p);
-                if (!remains.isEmpty())
-                {
-                    p.getInventory().offerOrDrop(remains);
-                }
-                return;
+                continue;
             }
+            try (var tx = Transaction.openOuter())
+            {
+                if (a.extract(key, 1, tx) != 1)
+                {
+                    continue;
+                }
+                tx.commit();
+            }
+            ItemStack remains = key.toStack().finishUsing(p.getWorld(), p);
+            if (!remains.isEmpty())
+            {
+                p.getInventory().offerOrDrop(remains);
+            }
+            return;
         }
     }
 
-    public static void refill(DRStorageData d, DRStorageAccount a, ServerPlayerEntity p)
+    public static void refill(DRStorageAccount a, ServerPlayerEntity p)
     {
         var inv = p.getInventory();
+        var inventory = PlayerInventoryStorage.of(inv);
         var refill = a.refill();
-        for (var entry : refill.template().int2ObjectEntrySet())
+        try (var tx = Transaction.openOuter())
         {
-            int i = entry.getIntKey();
-            var t = entry.getValue();
-            if (DRItems.isRing(t.key().getItem()))
+            for (var entry : refill.template().int2ObjectEntrySet())
             {
-                continue;
-            }
-            boolean armor = i >= PlayerInventory.MAIN_SIZE && i < PlayerInventory.OFF_HAND_SLOT;
-            var stack = inv.getStack(i);
-            boolean matches = t.key().matches(stack);
-            if (p.isUsingItem() && (i == inv.selectedSlot || i == PlayerInventory.OFF_HAND_SLOT))
-            {
-                continue;
-            }
-            if (!stack.isEmpty() && !matches)
-            {
-                if (!refill.isRemoveExtras() || a.count(t.key()) == 0 || DRItems.isRing(stack.getItem()) || armor)
+                int i = entry.getIntKey();
+                var target = entry.getValue();
+                if (DRItems.isRing(target.key().getItem()) || p.isUsingItem() && (i == inv.selectedSlot || i == PlayerInventory.OFF_HAND_SLOT))
                 {
                     continue;
                 }
-                stack.decrement((int) d.store(a, stack, stack.getCount()));
-                if (!stack.isEmpty())
+                boolean armor = i >= PlayerInventory.MAIN_SIZE && i < PlayerInventory.OFF_HAND_SLOT;
+                if (armor && !fitsArmor(target.key().toStack(), i))
                 {
                     continue;
                 }
-            }
-            if (armor && !fitsArmor(t.key().toStack(), i))
-            {
-                continue;
-            }
-            int present = matches ? stack.getCount() : 0;
-            if (present > t.count() && refill.isRemoveExtras())
-            {
-                stack.decrement((int) d.store(a, stack, present - t.count()));
-            }
-            if (present < t.count())
-            {
-                int n = (int) d.take(a, t.key(), t.count() - present);
-                if (n > 0)
+                var slot = inventory.getSlot(i);
+                var current = slot.getResource();
+                if (!current.isBlank() && !target.key().equals(current))
                 {
-                    inv.setStack(i, t.key().toStack(present + n));
+                    if (!refill.isRemoveExtras() || a.count(target.key()) == 0 || DRItems.isRing(current.getItem()) || armor)
+                    {
+                        continue;
+                    }
+                    StorageUtil.move(slot, a, key -> true, slot.getAmount(), tx);
+                    if (!slot.isResourceBlank())
+                    {
+                        continue;
+                    }
+                }
+                long present = slot.getAmount();
+                if (present > target.count() && refill.isRemoveExtras())
+                {
+                    StorageUtil.move(slot, a, key -> true, present - target.count(), tx);
+                } else if (present < target.count())
+                {
+                    long moved = a.extract(target.key(), target.count() - present, tx);
+                    if (moved > 0 && slot.insert(target.key(), moved, tx) != moved)
+                    {
+                        return;
+                    }
                 }
             }
+            tx.commit();
         }
     }
 
@@ -175,30 +193,10 @@ public final class DRStorageTools
         return slot.getType() == EquipmentSlot.Type.ARMOR && slot.getEntitySlotId() == index - PlayerInventory.MAIN_SIZE;
     }
 
-    // Creative inventory insertion discards overflow.
-    public static void insert(PlayerInventory inv, ItemStack stack)
+    // 创造模式下也要保留主背包装不下的物品。
+    protected static long insertMain(PlayerInventory inv, ItemVariant key, long amount, TransactionContext tx)
     {
-        for (int i = 0; i < inv.main.size() && !stack.isEmpty(); i++)
-        {
-            var old = inv.getStack(i);
-            if (old.isEmpty() || !ItemStack.canCombine(old, stack))
-            {
-                continue;
-            }
-            int n = Math.min(old.getMaxCount() - old.getCount(), stack.getCount());
-            if (n > 0)
-            {
-                old.increment(n);
-                stack.decrement(n);
-            }
-        }
-        for (int i = 0; i < inv.main.size() && !stack.isEmpty(); i++)
-        {
-            if (inv.getStack(i).isEmpty())
-            {
-                inv.setStack(i, stack.split(stack.getMaxCount()));
-            }
-        }
-        inv.markDirty();
+        var slots = PlayerInventoryStorage.of(inv).getSlots().subList(0, PlayerInventory.MAIN_SIZE);
+        return StorageUtil.insertStacking(slots, key, amount, tx);
     }
 }

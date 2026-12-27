@@ -185,7 +185,7 @@ public final class DRToolMenu extends ScreenHandler
                 case DECREASE -> refill.adjustTarget(index, -1);
             }
         }
-        DRStorageData.get(p.getServer()).markDirty();
+        account.markDirty();
         DRNetwork.sendToolState(p, syncId, State.write(kind, account, ring.enabled(held)));
     }
 

@@ -1,10 +1,9 @@
 package karashokleo.dimensional_ring.content;
 
 import karashokleo.dimensional_ring.DimensionalRing;
-import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
-import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.world.PersistentState;
 
 import java.util.HashMap;
@@ -20,42 +19,14 @@ public final class DRStorageData extends PersistentState
         return server.getOverworld().getPersistentStateManager().getOrCreate(DRStorageData::read, DRStorageData::new, DimensionalRing.ID);
     }
 
-    public DRStorageAccount account(UUID id)
+    public static DRStorageAccount getAccount(ServerPlayerEntity player)
     {
-        return accounts.computeIfAbsent(id, k -> new DRStorageAccount());
+        return get(player.getServer()).getAccount(player.getUuid());
     }
 
-    public long store(DRStorageAccount a, ItemStack stack, long count)
+    public DRStorageAccount getAccount(UUID id)
     {
-        return stack.isEmpty() ? 0 : store(a, ItemVariant.of(stack), count);
-    }
-
-    public long store(DRStorageAccount a, ItemVariant key, long count)
-    {
-        if (key.isBlank() || count <= 0)
-        {
-            return 0;
-        }
-        long old = a.count(key);
-        long moved = Math.min(count, Long.MAX_VALUE - old);
-        if (moved > 0)
-        {
-            a.setCount(key, old + moved);
-            markDirty();
-        }
-        return moved;
-    }
-
-    public long take(DRStorageAccount a, ItemVariant key, long count)
-    {
-        long old = a.count(key);
-        long moved = Math.min(old, count);
-        if (moved > 0)
-        {
-            a.setCount(key, old - moved);
-            markDirty();
-        }
-        return moved;
+        return accounts.computeIfAbsent(id, k -> new DRStorageAccount(this));
     }
 
     private static DRStorageData read(NbtCompound root)
@@ -72,7 +43,7 @@ public final class DRStorageData extends PersistentState
             {
                 continue;
             }
-            data.accounts.put(uuid, DRStorageAccount.fromNbt(owners.getCompound(raw)));
+            data.accounts.put(uuid, DRStorageAccount.fromNbt(data, owners.getCompound(raw)));
         }
         return data;
     }

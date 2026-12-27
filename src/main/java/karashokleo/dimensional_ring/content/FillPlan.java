@@ -1,6 +1,11 @@
 package karashokleo.dimensional_ring.content;
 
+import net.fabricmc.fabric.api.transfer.v1.item.InventoryStorage;
 import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
+import net.fabricmc.fabric.api.transfer.v1.item.PlayerInventoryStorage;
+import net.fabricmc.fabric.api.transfer.v1.storage.Storage;
+import net.fabricmc.fabric.api.transfer.v1.storage.base.CombinedStorage;
+import net.fabricmc.fabric.api.transfer.v1.transaction.Transaction;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.inventory.CraftingInventory;
@@ -151,38 +156,39 @@ public record FillPlan(ItemVariant[] assigned)
         return recipe.matches(ghost, world);
     }
 
-    public void apply(DRStorageData data, DRStorageAccount a, PlayerInventory inv, RecipeInputInventory matrix)
+    public boolean apply(Storage<ItemVariant> storage, PlayerInventory inv, RecipeInputInventory matrix)
     {
-        for (int i = 0; i < matrix.size(); i++)
+        var grid = InventoryStorage.of(matrix, null);
+        var main = new CombinedStorage<>(PlayerInventoryStorage.of(inv).getSlots().subList(0, PlayerInventory.MAIN_SIZE));
+        try (var tx = Transaction.openOuter())
         {
-            var stack = matrix.removeStack(i);
-            data.store(a, stack, stack.getCount());
-        }
-        for (int i = 0; i < assigned.length; i++)
-        {
-            var key = assigned[i];
-            if (key == null)
+            for (var slot : grid.nonEmptyViews())
             {
-                continue;
-            }
-            int slot = -1;
-            for (int n = 0; n < inv.main.size(); n++)
-            {
-                if (key.matches(inv.getStack(n)))
+                var key = slot.getResource();
+                long amount = slot.getAmount();
+                if (storage.insert(key, amount, tx) != amount || slot.extract(key, amount, tx) != amount)
                 {
-                    slot = n;
-                    break;
+                    return false;
                 }
             }
-            if (slot >= 0)
+            for (int i = 0; i < assigned.length; i++)
             {
-                inv.removeStack(slot, 1);
-            } else
-            {
-                data.take(a, key, 1);
+                var key = assigned[i];
+                if (key == null)
+                {
+                    continue;
+                }
+                if (main.extract(key, 1, tx) != 1 && storage.extract(key, 1, tx) != 1)
+                {
+                    return false;
+                }
+                if (grid.getSlot(i).insert(key, 1, tx) != 1)
+                {
+                    return false;
+                }
             }
-            matrix.setStack(i, key.toStack());
+            tx.commit();
+            return true;
         }
-        inv.markDirty();
     }
 }

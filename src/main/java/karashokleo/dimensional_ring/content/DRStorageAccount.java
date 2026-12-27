@@ -5,6 +5,11 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import karashokleo.dimensional_ring.init.DRItems;
 import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
+import net.fabricmc.fabric.api.transfer.v1.storage.Storage;
+import net.fabricmc.fabric.api.transfer.v1.storage.StoragePreconditions;
+import net.fabricmc.fabric.api.transfer.v1.storage.StorageView;
+import net.fabricmc.fabric.api.transfer.v1.transaction.TransactionContext;
+import net.fabricmc.fabric.api.transfer.v1.transaction.base.SnapshotParticipant;
 import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NbtCompound;
@@ -14,20 +19,31 @@ import net.minecraft.registry.Registries;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.MathHelper;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.*;
 import java.util.function.ObjIntConsumer;
 
-public final class DRStorageAccount
+public final class DRStorageAccount extends SnapshotParticipant<Map<ItemVariant, Long>> implements Storage<ItemVariant>
 {
+    private final DRStorageData data;
     private final MagnetConfig magnet = new MagnetConfig();
     private final FeederConfig feeder = new FeederConfig();
     private final RefillConfig refill = new RefillConfig();
 
     private final Map<ItemVariant, StoredItem> items = new LinkedHashMap<>();
+    private Map<ItemVariant, Long> pending = new LinkedHashMap<>();
     private final NbtList unknownItems = new NbtList();
-    private long revision;
+    private long version;
     private long lastChange;
+
+    public DRStorageAccount(DRStorageData data)
+    {
+        this.data = data;
+    }
+
+    public void markDirty()
+    {
+        data.markDirty();
+    }
 
     public MagnetConfig magnet()
     {
@@ -46,21 +62,88 @@ public final class DRStorageAccount
 
     public Map<ItemVariant, StoredItem> items()
     {
-        return items;
+        return Collections.unmodifiableMap(items);
     }
 
-    public long revision()
+    @Override
+    public long getVersion()
     {
-        return revision;
+        return version;
     }
 
     public long count(ItemVariant key)
+    {
+        Long amount = pending.get(key);
+        return amount == null ? storedCount(key) : amount;
+    }
+
+    private long storedCount(ItemVariant key)
     {
         var item = items.get(key);
         return item == null ? 0 : item.count();
     }
 
-    public void setCount(ItemVariant key, long count)
+    @Override
+    public long insert(ItemVariant resource, long maxAmount, TransactionContext transaction)
+    {
+        StoragePreconditions.notBlankNotNegative(resource, maxAmount);
+        long old = count(resource);
+        long moved = Math.min(maxAmount, Long.MAX_VALUE - old);
+        if (moved > 0)
+        {
+            updateSnapshots(transaction);
+            pending.put(resource, old + moved);
+        }
+        return moved;
+    }
+
+    @Override
+    public long extract(ItemVariant resource, long maxAmount, TransactionContext transaction)
+    {
+        StoragePreconditions.notBlankNotNegative(resource, maxAmount);
+        long old = count(resource);
+        long moved = Math.min(maxAmount, old);
+        if (moved > 0)
+        {
+            updateSnapshots(transaction);
+            pending.put(resource, old - moved);
+        }
+        return moved;
+    }
+
+    @Override
+    protected Map<ItemVariant, Long> createSnapshot()
+    {
+        return new LinkedHashMap<>(pending);
+    }
+
+    @Override
+    protected void readSnapshot(Map<ItemVariant, Long> snapshot)
+    {
+        pending = snapshot;
+    }
+
+    @Override
+    protected void onFinalCommit()
+    {
+        boolean changed = false;
+        for (var entry : pending.entrySet())
+        {
+            if (entry.getValue() != storedCount(entry.getKey()))
+            {
+                setCount(entry.getKey(), entry.getValue());
+                changed = true;
+            }
+        }
+        pending.clear();
+        if (changed)
+        {
+            version++;
+            markDirty();
+        }
+    }
+
+    private void setCount(ItemVariant key, long count)
     {
         if (count == 0)
         {
@@ -70,7 +153,55 @@ public final class DRStorageAccount
             lastChange = Math.max(System.currentTimeMillis(), lastChange + 1);
             items.compute(key, (k, previous) -> new StoredItem(count, previous == null ? lastChange : previous.addedAt(), lastChange));
         }
-        revision++;
+    }
+
+    @Override
+    public Iterator<StorageView<ItemVariant>> iterator()
+    {
+        // 遍历期间可存取物品，因此只对物品种类取快照，数量由视图实时读取。
+        var keys = new LinkedHashSet<>(items.keySet());
+        keys.addAll(pending.keySet());
+        return keys.stream().filter(key -> count(key) > 0).<StorageView<ItemVariant>>map(View::new).iterator();
+    }
+
+    private final class View implements StorageView<ItemVariant>
+    {
+        private final ItemVariant key;
+
+        private View(ItemVariant key)
+        {
+            this.key = key;
+        }
+
+        @Override
+        public long extract(ItemVariant resource, long maxAmount, TransactionContext transaction)
+        {
+            return key.equals(resource) ? DRStorageAccount.this.extract(resource, maxAmount, transaction) : 0;
+        }
+
+        @Override
+        public boolean isResourceBlank()
+        {
+            return getAmount() == 0;
+        }
+
+        @Override
+        public ItemVariant getResource()
+        {
+            return isResourceBlank() ? ItemVariant.blank() : key;
+        }
+
+        @Override
+        public long getAmount()
+        {
+            return count(key);
+        }
+
+        @Override
+        public long getCapacity()
+        {
+            return Long.MAX_VALUE;
+        }
     }
 
     public int unresolved()
@@ -78,9 +209,9 @@ public final class DRStorageAccount
         return unknownItems.size();
     }
 
-    public static DRStorageAccount fromNbt(NbtCompound saved)
+    public static DRStorageAccount fromNbt(DRStorageData data, NbtCompound saved)
     {
-        var a = new DRStorageAccount();
+        var a = new DRStorageAccount(data);
         a.magnet.readNbt(saved);
         a.feeder.readNbt(saved);
         a.refill.readNbt(saved);

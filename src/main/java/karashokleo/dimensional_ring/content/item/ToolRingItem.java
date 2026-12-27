@@ -61,13 +61,12 @@ public final class ToolRingItem extends RingItem
         {
             return;
         }
-        var data = DRStorageData.get(player.getServer());
-        var account = data.account(player.getUuid());
+        var account = DRStorageData.getAccount(player);
         switch (kind)
         {
-            case MAGNET -> DRStorageTools.attract(data, account, player);
-            case FEEDER -> DRStorageTools.feed(data, account, player);
-            case REFILLER -> DRStorageTools.refill(data, account, player);
+            case MAGNET -> DRStorageTools.attract(account, player);
+            case FEEDER -> DRStorageTools.feed(account, player);
+            case REFILLER -> DRStorageTools.refill(account, player);
         }
     }
 
@@ -77,7 +76,7 @@ public final class ToolRingItem extends RingItem
         var stack = player.getStackInHand(hand);
         if (player instanceof ServerPlayerEntity serverPlayer && !player.isSpectator())
         {
-            var account = DRStorageData.get(serverPlayer.getServer()).account(player.getUuid());
+            var account = DRStorageData.getAccount(serverPlayer);
             serverPlayer.openHandledScreen(new ExtendedScreenHandlerFactory()
             {
                 @Override

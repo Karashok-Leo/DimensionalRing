@@ -2,11 +2,13 @@ package karashokleo.dimensional_ring.init;
 
 import karashokleo.dimensional_ring.DimensionalRing;
 import karashokleo.dimensional_ring.content.DRStorageAccount;
-import karashokleo.dimensional_ring.content.DRStorageData;
 import karashokleo.dimensional_ring.content.DRStorageMenu;
 import karashokleo.dimensional_ring.content.DRToolMenu;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.fabric.api.transfer.v1.item.InventoryStorage;
+import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
+import net.fabricmc.fabric.api.transfer.v1.transaction.Transaction;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.registry.Registries;
 import net.minecraft.screen.SimpleNamedScreenHandlerFactory;
@@ -162,24 +164,38 @@ public final class DRNetwork
         {
             return;
         }
-        var data = DRStorageData.get(p.getServer());
-        var a = data.account(p.getUuid());
+        var storage = DimensionalRing.getStorage(p);
         long count = 0;
-        for (var slot : m.slots)
+        try (var tx = Transaction.openOuter())
         {
-            if (slot.inventory == p.getInventory() || !DRScreenHandlers.storageSlot(m, slot) || !slot.hasStack() || !slot.canTakeItems(p))
+            for (var slot : m.slots)
             {
-                continue;
-            }
-            var stack = slot.getStack();
-            int n = (int) data.store(a, stack, stack.getCount());
-            if (n > 0)
-            {
-                var taken = slot.takeStack(n);
-                slot.onTakeItem(p, taken);
-                slot.markDirty();
+                if (slot.inventory == p.getInventory() || !DRScreenHandlers.storageSlot(m, slot) || !slot.hasStack() || !slot.canTakeItems(p))
+                {
+                    continue;
+                }
+                var stack = slot.getStack();
+                var key = ItemVariant.of(stack);
+                int n = (int) storage.insert(key, stack.getCount(), tx);
+                if (n == 0)
+                {
+                    continue;
+                }
+                var source = InventoryStorage.of(slot.inventory, null).getSlot(slot.getIndex());
+                if (source.extract(key, n, tx) != n)
+                {
+                    return;
+                }
+                tx.addOuterCloseCallback(result ->
+                {
+                    if (result.wasCommitted())
+                    {
+                        slot.onTakeItem(p, key.toStack(n));
+                    }
+                });
                 count += n;
             }
+            tx.commit();
         }
         m.sendContentUpdates();
         p.sendMessage(text("deposited", count), true);

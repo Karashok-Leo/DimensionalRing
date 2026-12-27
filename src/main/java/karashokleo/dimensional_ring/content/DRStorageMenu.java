@@ -6,7 +6,11 @@ import karashokleo.dimensional_ring.DimensionalRing;
 import karashokleo.dimensional_ring.compat.PolymorphSupport;
 import karashokleo.dimensional_ring.init.DRNetwork;
 import karashokleo.dimensional_ring.init.DRScreenHandlers;
+import net.fabricmc.fabric.api.transfer.v1.item.InventoryStorage;
 import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
+import net.fabricmc.fabric.api.transfer.v1.item.PlayerInventoryStorage;
+import net.fabricmc.fabric.api.transfer.v1.storage.StorageUtil;
+import net.fabricmc.fabric.api.transfer.v1.transaction.Transaction;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.inventory.CraftingInventory;
@@ -41,13 +45,12 @@ public final class DRStorageMenu extends ScreenHandler
     }
 
     private final PlayerEntity owner;
-    private final DRStorageData data;
     private final DRStorageAccount account;
     private final RecipeInputInventory matrix = new CraftingInventory(this, CRAFTING_WIDTH, CRAFTING_WIDTH);
     private final CraftingResultInventory output = new CraftingResultInventory();
     private final BiMap<ItemVariant, Integer> ids = HashBiMap.create();
     private int nextId = 1;
-    private long sentRevision = Long.MIN_VALUE;
+    private long sentVersion = Long.MIN_VALUE;
     private boolean changing;
     private boolean closed;
     private CraftingRecipe currentRecipe;
@@ -60,14 +63,13 @@ public final class DRStorageMenu extends ScreenHandler
     {
         super(DRScreenHandlers.MENU, syncId);
         owner = inv.player;
-        data = owner instanceof ServerPlayerEntity s ? DRStorageData.get(s.getServer()) : null;
-        account = data == null ? null : data.account(owner.getUuid());
+        account = owner instanceof ServerPlayerEntity player ? DRStorageData.getAccount(player) : null;
         addSlot(new CraftingResultSlot(owner, matrix, output, RESULT, 0, 0)
         {
             @Override
             public void onTakeItem(PlayerEntity player, ItemStack stack)
             {
-                if (data == null || currentRecipe == null)
+                if (account == null || currentRecipe == null)
                 {
                     super.onTakeItem(player, stack);
                     return;
@@ -181,7 +183,7 @@ public final class DRStorageMenu extends ScreenHandler
     @Override
     public ItemStack quickMove(PlayerEntity player, int index)
     {
-        if (data == null || !canUse(player))
+        if (account == null || !canUse(player))
         {
             return ItemStack.EMPTY;
         }
@@ -201,7 +203,12 @@ public final class DRStorageMenu extends ScreenHandler
             slot.onQuickTransfer(stack, old);
         } else
         {
-            long n = data.store(account, stack, stack.getCount());
+            long n;
+            try (var tx = Transaction.openOuter())
+            {
+                n = account.insert(ItemVariant.of(stack), stack.getCount(), tx);
+                tx.commit();
+            }
             if (n == 0)
             {
                 return ItemStack.EMPTY;
@@ -232,12 +239,12 @@ public final class DRStorageMenu extends ScreenHandler
         }
         closed = true;
         super.onClosed(player);
-        if (data != null)
+        if (account != null)
         {
+            StorageUtil.move(InventoryStorage.of(matrix, null), account, key -> true, Long.MAX_VALUE, null);
             for (int i = 0; i < matrix.size(); i++)
             {
                 ItemStack stack = matrix.removeStack(i);
-                stack.decrement((int) data.store(account, stack, stack.getCount()));
                 if (!stack.isEmpty())
                 {
                     player.getInventory().offerOrDrop(stack);
@@ -255,19 +262,25 @@ public final class DRStorageMenu extends ScreenHandler
             return;
         }
         super.sendContentUpdates();
-        if (!closed && p.currentScreenHandler == this && account.revision() != sentRevision)
+        if (closed || p.currentScreenHandler != this)
         {
-            sentRevision = account.revision();
-            var items = account.items();
-            ids.keySet().retainAll(items.keySet());
-            var rows = new ArrayList<Stock>(items.size());
-            items.forEach((key, item) ->
-            {
-                int id = ids.computeIfAbsent(key, k -> nextId++);
-                rows.add(new Stock(id, key.toStack(), item.count(), item.addedAt(), item.updatedAt()));
-            });
-            DRNetwork.sendStock(p, this, rows, account);
+            return;
         }
+        long version = account.getVersion();
+        if (version == sentVersion)
+        {
+            return;
+        }
+        sentVersion = version;
+        var items = account.items();
+        ids.keySet().retainAll(items.keySet());
+        var rows = new ArrayList<Stock>(items.size());
+        items.forEach((key, item) ->
+        {
+            int id = ids.computeIfAbsent(key, k -> nextId++);
+            rows.add(new Stock(id, key.toStack(), item.count(), item.addedAt(), item.updatedAt()));
+        });
+        DRNetwork.sendStock(p, this, rows, account);
     }
 
     public void interact(int id, Action action, int button, ServerPlayerEntity player)
@@ -276,97 +289,78 @@ public final class DRStorageMenu extends ScreenHandler
         {
             return;
         }
-        var cursor = getCursorStack();
+        var cursor = PlayerInventoryStorage.getCursorStorage(this);
         if (action == Action.DEPOSIT)
         {
-            if (cursor.isEmpty() || (button != 0 && button != 1))
+            if (cursor.isResourceBlank() || (button != 0 && button != 1))
             {
                 return;
             }
-            cursor.decrement((int) data.store(account, cursor, button == 0 ? cursor.getCount() : 1));
-            if (cursor.isEmpty())
-            {
-                setCursorStack(ItemStack.EMPTY);
-            }
+            StorageUtil.move(cursor, account, key -> true, button == 0 ? cursor.getAmount() : 1, null);
         } else
         {
             var key = ids.inverse().get(id);
-            long count = key == null ? 0 : account.count(key);
-            if (!cursor.isEmpty() || count == 0)
+            if (!cursor.isResourceBlank() || key == null)
             {
                 return;
             }
             int max = key.getItem().getMaxCount();
-            int available = (int) Math.min(max, count);
-            switch (action)
+            int available = (int) Math.min(max, account.count(key));
+            if (available == 0)
             {
-                case TAKE ->
+                return;
+            }
+            var inventory = PlayerInventoryStorage.of(player);
+            try (var tx = Transaction.openOuter())
+            {
+                long moved;
+                switch (action)
                 {
-                    int amount = switch (button)
+                    case TAKE ->
                     {
-                        case 0 -> available;
-                        case 1 -> (available + 1) / 2;
-                        case 2 -> 1;
-                        default -> 0;
-                    };
-                    if (amount == 0)
-                    {
-                        return;
+                        int amount = switch (button)
+                        {
+                            case 0 -> available;
+                            case 1 -> (available + 1) / 2;
+                            case 2 -> 1;
+                            default -> 0;
+                        };
+                        moved = cursor.insert(key, amount, tx);
                     }
-                    int moved = (int) data.take(account, key, amount);
-                    setCursorStack(key.toStack(moved));
+                    case QUICK_TAKE -> moved = DRStorageTools.insertMain(player.getInventory(), key, available, tx);
+                    case HOTBAR_TAKE ->
+                    {
+                        if (!PlayerInventory.isValidHotbarIndex(button) && button != PlayerInventory.OFF_HAND_SLOT)
+                        {
+                            return;
+                        }
+                        moved = inventory.getSlot(button).insert(key, available, tx);
+                    }
+                    case CLONE ->
+                    {
+                        if (!player.isCreative())
+                        {
+                            return;
+                        }
+                        cursor.insert(key, max, tx);
+                        moved = 0;
+                    }
+                    case DROP ->
+                    {
+                        if (button != 0 && button != 1)
+                        {
+                            return;
+                        }
+                        moved = button == 0 ? 1 : available;
+                        inventory.drop(key, moved, true, tx);
+                    }
+                    default -> throw new IllegalStateException("Unexpected action " + action);
                 }
-                case QUICK_TAKE ->
+                if (moved > 0 && account.extract(key, moved, tx) != moved)
                 {
-                    var stack = key.toStack(available);
-                    DRStorageTools.insert(player.getInventory(), stack);
-                    data.take(account, key, available - stack.getCount());
+                    return;
                 }
-                case HOTBAR_TAKE ->
-                {
-                    if (!PlayerInventory.isValidHotbarIndex(button) && button != PlayerInventory.OFF_HAND_SLOT)
-                    {
-                        return;
-                    }
-                    var inventory = player.getInventory();
-                    var held = inventory.getStack(button);
-                    if (!held.isEmpty() && !key.matches(held))
-                    {
-                        return;
-                    }
-                    int moved = (int) data.take(account, key, max - held.getCount());
-                    if (moved == 0)
-                    {
-                        return;
-                    }
-                    if (held.isEmpty())
-                    {
-                        inventory.setStack(button, key.toStack(moved));
-                    } else
-                    {
-                        held.increment(moved);
-                    }
-                }
-                case CLONE ->
-                {
-                    if (!player.isCreative())
-                    {
-                        return;
-                    }
-                    setCursorStack(key.toStack(max));
-                }
-                case DROP ->
-                {
-                    if (button != 0 && button != 1)
-                    {
-                        return;
-                    }
-                    int moved = (int) data.take(account, key, button == 0 ? 1 : available);
-                    if (moved != 0)
-                    {
-                        player.dropItem(key.toStack(moved), true);
-                    }
-                }
+                tx.commit();
             }
         }
         sendContentUpdates();
@@ -393,7 +387,11 @@ public final class DRStorageMenu extends ScreenHandler
         changing = true;
         try
         {
-            plan.apply(data, account, p.getInventory(), matrix);
+            if (!plan.apply(account, p.getInventory(), matrix))
+            {
+                p.sendMessage(DimensionalRing.text("missing"), true);
+                return;
+            }
         } finally
         {
             changing = false;
