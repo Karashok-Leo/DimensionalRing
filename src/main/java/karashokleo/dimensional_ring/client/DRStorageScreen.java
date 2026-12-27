@@ -102,7 +102,7 @@ public final class DRStorageScreen extends HandledScreen<DRStorageMenu>
             x,
             y,
             0,
-            () -> PREFERENCES.sort.icon,
+            () -> SORT + PREFERENCES.sort.ordinal(),
             () ->
             {
                 PREFERENCES.sort = PREFERENCES.sort.next();

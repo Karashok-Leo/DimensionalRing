@@ -17,18 +17,21 @@ public final class DRStorageUI
 {
     public static final int ICON_SIZE = 12;
     public static final int LOGO = 0;
-    public static final int ORDER = 3;
-    public static final int RESIZE = 5;
-    public static final int LINK = 6;
-    public static final int THEME = 9;
-    public static final int POWER = 13;
+    public static final int SORT = 1;
+    public static final int ORDER = 6;
+    public static final int RESIZE = 8;
+    public static final int LINK = 9;
+    public static final int THEME = 11;
+
+    public static final int POWER = 12;
+    public static final int CLEAR = 14;
+
     public static final int FILTER_MODE = 15;
-    public static final int FEED_MODE = 17;
-    public static final int EXTRAS_MODE = 21;
-    public static final int DESTINATION = 27;
-    public static final int CLEAR = 31;
-    public static final int CAPTURE = 32;
-    private static final int ICON_COUNT = 35;
+    public static final int DESTINATION = 17;
+    public static final int FEED_MODE = 21;
+    public static final int EXTRAS_MODE = 25;
+    public static final int CAPTURE = 27;
+    private static final int ICON_COUNT = 28;
     private static final Identifier ICONS = DimensionalRing.id("textures/gui/icons.png");
     private static final int COUNT_BASE = 1000;
     private static final String[] COUNT_SUFFIXES = {"K", "M", "B", "T", "Qa", "Qi"};

@@ -7,15 +7,9 @@ import java.util.Comparator;
 
 public enum DRStorageSort
 {
-    NAME(1), COUNT(10), ID(11), FIRST_STORED(2), LAST_CHANGE(12);
+    NAME, COUNT, ID, FIRST_STORED, LAST_CHANGE;
 
     private static final DRStorageSort[] MODES = values();
-    public final int icon;
-
-    private DRStorageSort(int icon)
-    {
-        this.icon = icon;
-    }
 
     public static DRStorageSort fromIndex(int index)
     {
