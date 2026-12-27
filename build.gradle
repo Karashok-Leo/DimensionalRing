@@ -34,7 +34,6 @@ dependencies {
 
     modCompileOnly "mezz.jei:jei-${project.minecraft_version}-fabric-api:${project.jei_version}"
     modCompileOnly "me.shedaniel:RoughlyEnoughItems-fabric:${project.rei_version}"
-    modLocalRuntime "me.shedaniel:RoughlyEnoughItems-fabric:${project.rei_version}"
     modCompileOnly "maven.modrinth:emi:${project.emi_version}"
     modCompileOnly "maven.modrinth:polymorph:${project.polymorph_version}"
 }
@@ -116,6 +115,7 @@ tasks.register('publishCurseForge', TaskPublishCurseForge) {
     artifact.addGameVersion(project.minecraft_version)
     artifact.addModLoader('Fabric')
     artifact.addEnvironment('Client', 'Server')
+    artifact.addRequirement('fabric-api', 'trinkets')
     doFirst {
         validateRelease()
         readToken()
@@ -138,6 +138,7 @@ tasks.register('publishCurseForgePreview', TaskPublishCurseForge) {
     artifact.addGameVersion(project.minecraft_version)
     artifact.addModLoader('Fabric')
     artifact.addEnvironment('Client', 'Server')
+    artifact.addRequirement('fabric-api', 'trinkets')
     doFirst {
         validateRelease()
         readToken()
