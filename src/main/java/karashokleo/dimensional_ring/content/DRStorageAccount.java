@@ -360,11 +360,7 @@ public final class DRStorageAccount extends SnapshotParticipant<Map<ItemVariant,
         public Destination destinationFor(ItemVariant key)
         {
             boolean listed = filter.containsValue(key);
-            if (whitelist)
-            {
-                return listed ? destination : null;
-            }
-            return listed ? Destination.INVENTORY_ONLY : destination;
+            return listed == whitelist ? destination : null;
         }
 
         private void readNbt(NbtCompound tag)

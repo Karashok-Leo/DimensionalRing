@@ -39,7 +39,7 @@
   "dimensional_ring.destination.1": "只进背包",
   "dimensional_ring.destination.2": "背包优先",
   "dimensional_ring.destination.3": "仓库优先",
-  "dimensional_ring.filter.0": "例外列表",
+  "dimensional_ring.filter.0": "黑名单",
   "dimensional_ring.filter.1": "白名单",
   "dimensional_ring.food.0": "避免浪费",
   "dimensional_ring.food.1": "一掉就补",
