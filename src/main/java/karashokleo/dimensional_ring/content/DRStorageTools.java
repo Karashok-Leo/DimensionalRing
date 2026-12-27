@@ -1,6 +1,7 @@
 package karashokleo.dimensional_ring.content;
 
 import dev.emi.trinkets.api.TrinketsApi;
+import karashokleo.dimensional_ring.api.MagnetPickupCallback;
 import karashokleo.dimensional_ring.init.DRItems;
 import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
 import net.fabricmc.fabric.api.transfer.v1.item.PlayerInventoryStorage;
@@ -63,15 +64,28 @@ public final class DRStorageTools
 
     private static boolean movePickup(DRStorageAccount account, ServerPlayerEntity player, ItemStack stack, boolean contact)
     {
-        var key = ItemVariant.of(stack);
-        var destination = account.magnet().destinationFor(key);
-        // 接触拾取时，纯背包路径交给原版处理。
-        if (destination == null || (contact && destination == INVENTORY_ONLY))
+        ItemVariant originalKey = ItemVariant.of(stack);
+        var destination = account.magnet().destinationFor(originalKey);
+        if (destination == null)
         {
             return false;
         }
+
+        ItemStack output = MagnetPickupCallback.EVENT.invoker().onPickup(player, stack);
+        if (output.isEmpty())
+        {
+            stack.setCount(0);
+            return true;
+        }
+        boolean converted = !ItemStack.areEqual(stack, output);
+        if (!converted && contact && destination == INVENTORY_ONLY)
+        {
+            return false;
+        }
+
+        ItemVariant key = converted ? ItemVariant.of(output) : originalKey;
         int before = stack.getCount();
-        long remaining = before;
+        long remaining = output.getCount();
         try (var tx = Transaction.openOuter())
         {
             if (destination == INVENTORY_ONLY || destination == INVENTORY_FIRST)
@@ -85,6 +99,11 @@ public final class DRStorageTools
             if (destination == STORAGE_FIRST && remaining > 0)
             {
                 remaining -= insertMain(player.getInventory(), key, remaining, tx);
+            }
+            // 转换可能改变物品种类或数量，产物必须整组存入。
+            if (converted && remaining > 0)
+            {
+                return false;
             }
             tx.commit();
         }
